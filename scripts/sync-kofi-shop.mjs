@@ -173,23 +173,35 @@ try {
   await mkdir(IMAGE_DIR, { recursive: true });
   const products = [];
   for (const url of urls) {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-    await page.waitForTimeout(3_000);
-    const record = await productFrom(page, url);
-    if (!record?.name) throw new Error(`no product data on ${url}`);
-
-    const slug = slugify(record.name);
-    const alias = url.split("/").pop().toLowerCase();
-    products.push({
-      slug,
-      name: record.name,
-      summary: summarize(record.description),
-      tags: tagList([...(byAlias.get(alias) ?? []), ...derivedTags(record.name)]),
-      price: priceLabel(record.offer, record.payWhatYouWant),
-      payWhatYouWant: record.payWhatYouWant,
-      url: record.url,
-      image: await download(record.image),
+    // Ko-fi's bot check sticks to a browser context once it fires: a second
+    // product opened in the listing's context gets "Just a moment…" instead
+    // of the product page. A fresh context per product reads it clean.
+    const productContext = await browser.newContext({
+      userAgent: UA,
+      viewport: { width: 1440, height: 900 },
     });
+    try {
+      const productPage = await productContext.newPage();
+      await productPage.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+      await productPage.waitForTimeout(3_000);
+      const record = await productFrom(productPage, url);
+      if (!record?.name) throw new Error(`no product data on ${url}`);
+
+      const slug = slugify(record.name);
+      const alias = url.split("/").pop().toLowerCase();
+      products.push({
+        slug,
+        name: record.name,
+        summary: summarize(record.description),
+        tags: tagList([...(byAlias.get(alias) ?? []), ...derivedTags(record.name)]),
+        price: priceLabel(record.offer, record.payWhatYouWant),
+        payWhatYouWant: record.payWhatYouWant,
+        url: record.url,
+        image: await download(record.image),
+      });
+    } finally {
+      await productContext.close();
+    }
   }
 
   // A curated summary whose product was renamed or removed would otherwise
